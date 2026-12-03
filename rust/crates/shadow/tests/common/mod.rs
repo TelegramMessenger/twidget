@@ -280,7 +280,7 @@ pub fn receive(doc: &mut Document, host: &mut StubHost, msg: &Json) -> Vec<Json>
             doc.receive_theme(msg.get("theme"));
         }
         b"safeArea" => {
-            doc.apply_safe_area(msg.get("inset"));
+            doc.apply_safe_area(msg.get("inset"), false);
         }
         b"frozen" => doc.freeze(msg.get("reason").as_str(), msg.get("fatal").as_bool(false), host),
         _ => {}

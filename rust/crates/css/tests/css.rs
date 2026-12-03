@@ -136,8 +136,33 @@ fn theme_variables_follow_the_sdk() {
     assert_eq!(get("--tg-button-font"), None, "only generic families");
     assert_eq!(get("--tg-text-font-size").as_deref(), Some("15.56px"));
     assert_eq!(get("--tg-text-line-height").as_deref(), Some("1.35"), "the reference value when left out");
-    let inset = content_safe_area_variables(&Json::parse(r#"{"top":24.005,"cornerLeft":250}"#).expect("parses"));
+    let inset = content_safe_area_variables(&Json::parse(r#"{"top":24.005,"cornerLeft":250}"#).expect("parses"), false);
     assert_eq!(inset[0].1, b"24.01px".to_vec());
     assert_eq!(inset[4].1, b"0px".to_vec(), "past 200 is 0");
     assert!(is_theme_variable(b"--tg-theme-bottom-bar-bg-color") && !is_theme_variable(b"--tg-theme-other"));
+}
+
+/// The bot's profile page (docs/sdk-v1.md §2.17, §2.19): both safe-area layers and the viewport by place.
+#[test]
+fn page_safe_area_and_viewport() {
+    use twidget_css::{PAGE_MAX_HEIGHT, page_viewport_height, safe_area_variables};
+    let inset = Json::parse(r#"{"top":120.004,"left":-3,"bottom":90,"cornerLeft":30}"#).expect("parses");
+    let bubble = content_safe_area_variables(&inset, false);
+    assert_eq!(bubble[0].1, b"0px".to_vec(), "a bubble's side stops at 64");
+    assert_eq!(bubble[4].1, b"30px".to_vec());
+    let page = content_safe_area_variables(&inset, true);
+    assert_eq!(page[0].1, b"120px".to_vec(), "no cap on a page");
+    assert_eq!(page[2].1, b"90px".to_vec());
+    assert_eq!(page[3].1, b"0px".to_vec(), "negative is 0");
+    assert_eq!(page[4].1, b"0px".to_vec(), "no corners on a page");
+    let device = safe_area_variables(&inset, true);
+    assert_eq!(device.len(), 4);
+    assert_eq!(device[0], (b"--tg-safe-area-inset-top".to_vec(), b"120px".to_vec()));
+    assert!(safe_area_variables(&inset, false).iter().all(|(_, v)| v == b"0px"), "always 0 in a bubble");
+    let h = |v: &str| page_viewport_height(true, &Json::parse(v).expect("parses"));
+    assert_eq!(h("812.456"), 812.46);
+    assert_eq!(h("0"), 0.0);
+    assert_eq!(h(&format!("{}", PAGE_MAX_HEIGHT + 1.0)), 0.0);
+    assert_eq!(page_viewport_height(false, &Json::parse("812").expect("parses")), 0.0);
+    assert!(is_theme_variable(b"--tg-safe-area-inset-left") && is_theme_variable(b"--tg-viewport-height"));
 }

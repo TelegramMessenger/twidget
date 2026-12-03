@@ -629,7 +629,7 @@ pub fn run(script: &Script, tape_bytes: &[u8], tally: &mut Tally) -> Run {
                             doc.receive_theme(msg.get("theme"));
                         }
                         b"safeArea" => {
-                            doc.apply_safe_area(msg.get("inset"));
+                            doc.apply_safe_area(msg.get("inset"), false);
                         }
                         b"frozen" => doc.freeze(msg.get("reason").as_str(), msg.get("fatal").as_bool(false), &mut bridge),
                         _ => {}

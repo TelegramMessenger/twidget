@@ -231,9 +231,10 @@ fn int_of(v: f64) -> i32 {
     if v.is_nan() || v >= 2147483648.0 || v <= -2147483649.0 { i32::MIN } else { v as i32 }
 }
 
-/// `int(std::ceil(std::clamp(height, MIN_HEIGHT, max_height)))`: the viewport a document height asks for.
-fn viewport_for(height: f64, max_height: f64) -> i32 {
-    int_of(clamp(height, MIN_HEIGHT, max_height).ceil())
+/// `int(std::ceil(std::clamp(height, min_height, std::max(min_height, max_height))))`: the viewport a document height
+/// asks for.
+fn viewport_for(height: f64, min_height: f64, max_height: f64) -> i32 {
+    int_of(clamp(height, min_height, max_height.max(min_height)).ceil())
 }
 
 fn rect_json(r: &Rect) -> Json {
@@ -337,6 +338,8 @@ pub struct Core<E: Engine, B: Backend> {
     vp_height: i32,
     doc_height: f64,
     max_height: f64,
+    /// The least height reported: 50, and on a profile page its viewport (docs/sdk-v1.md §2.19).
+    min_height: f64,
     dirty: bool,
     /// What changed since the last paint, for layers to keep their content: the elements patched, or everything.
     touched: BTreeSet<i64>,
@@ -632,7 +635,7 @@ impl<E: Engine, B: Backend> Core<E, B> {
             if pass == 0 && self.container.patched() {
                 self.stats.patched += 1;
             }
-            let h = viewport_for(self.container.height(&mut self.engine), self.max_height);
+            let h = viewport_for(self.container.height(&mut self.engine), self.min_height, self.max_height);
             if h == self.vp_height {
                 break;
             }
@@ -654,7 +657,7 @@ impl<E: Engine, B: Backend> Core<E, B> {
                 container.build(engine, html, *vp_height, *width, &mut |e| Core::<E, B>::stop_layout(doc, e.0));
             }
             self.pushed(doc);
-            self.vp_height = viewport_for(self.container.height(&mut self.engine), self.max_height);
+            self.vp_height = viewport_for(self.container.height(&mut self.engine), self.min_height, self.max_height);
             self.container.viewport_resized(&mut self.engine, self.vp_height);
             changed = true;
         }
@@ -736,7 +739,7 @@ impl<E: Engine, B: Backend> Core<E, B> {
         if !patched {
             return false;
         }
-        let h = viewport_for(self.container.height(&mut self.engine), self.max_height);
+        let h = viewport_for(self.container.height(&mut self.engine), self.min_height, self.max_height);
         // A new height moves the viewport: when the layout depends on it, the full path settles that, with the
         // patch already in. Style sheets only change through that path, so html's are current.
         if h != self.vp_height {
@@ -897,7 +900,7 @@ impl<E: Engine, B: Backend> Core<E, B> {
             };
             self.pushed(doc);
             if restyled && !doc.layout_stopped() {
-                let h = viewport_for(self.container.height(&mut self.engine), self.max_height);
+                let h = viewport_for(self.container.height(&mut self.engine), self.min_height, self.max_height);
                 if h == self.vp_height {
                     self.doc_height = self.container.height(&mut self.engine).ceil();
                     self.stats.parse_ms = self.now_ms() - t0;
@@ -1480,6 +1483,7 @@ impl<E: Engine, B: Backend> Renderer<E, B> {
             vp_height: MIN_HEIGHT as i32,
             doc_height: 0.0,
             max_height: 600.0,
+            min_height: MIN_HEIGHT,
             dirty: true,
             touched: BTreeSet::new(),
             touched_all: true,
@@ -1700,9 +1704,29 @@ impl<E: Engine, B: Backend> Renderer<E, B> {
                     self.core.report_size(Some(&mut out));
                 }
             }
-            b"safeArea" => {
-                // The client's time over the widget (docs/sdk-v1.md §2.17): the UA layer pads the body by its band.
-                if self.doc.apply_safe_area(msg.get("inset")) {
+            b"safeArea" | b"deviceSafeArea" => {
+                // The client's chrome over the widget (the time's band in a bubble, the header and the Start button on
+                // a page) and the device's edges (docs/sdk-v1.md §2.17): the UA layer pads the body by their sum on all
+                // four sides.
+                let device = msg.get("type").as_str() == b"deviceSafeArea";
+                if self.doc.apply_safe_area(msg.get("inset"), device) {
+                    self.core.set_master(&self.doc);
+                    self.rebuild(false);
+                    self.core.report_size(Some(&mut out));
+                }
+            }
+            b"surface" => {
+                // Where the widget is (docs/sdk-v1.md §2.19): on a profile page any inset >= 0, no corners,
+                // --tg-viewport-height, and a height of at least the viewport and at most the page ceiling.
+                let page = msg.get("surface").as_str() == b"profile";
+                let viewport = css::page_viewport_height(page, msg.get("viewportHeight"));
+                let min_height = if page { MIN_HEIGHT.max(viewport) } else { MIN_HEIGHT };
+                let heights = min_height != self.core.min_height || (page && self.core.max_height != css::PAGE_MAX_HEIGHT);
+                self.core.min_height = min_height;
+                if page {
+                    self.core.max_height = css::PAGE_MAX_HEIGHT;
+                }
+                if self.doc.apply_surface(page, viewport) || heights {
                     self.core.set_master(&self.doc);
                     self.rebuild(false);
                     self.core.report_size(Some(&mut out));

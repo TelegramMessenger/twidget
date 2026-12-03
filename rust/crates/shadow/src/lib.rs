@@ -326,8 +326,16 @@ pub struct Document {
     dark: bool,
     theme_received: bool,
     host_theme_vars: css::Variables,
+    /// The place's variables: both safe-area layers and a page's viewport, set on the root after the widget's style.
     safe_area_vars: css::Variables,
     theme_vars: css::Variables,
+    /// The host's `surface` message: a profile page (else a bubble) and the page's checked viewport, 0 without one.
+    page: bool,
+    page_viewport: f64,
+    /// The host's last `safeArea` (the client's chrome) and `deviceSafeArea` (the device's edges) insets, unchecked:
+    /// the place's ranges apply when the variables are made, so a later `surface` re-checks them.
+    content_inset: Json,
+    device_inset: Json,
     frozen: bool,
     frozen_fatal: bool,
     frozen_reason: Vec<u8>,
@@ -364,6 +372,10 @@ impl Document {
             host_theme_vars: Vec::new(),
             safe_area_vars: Vec::new(),
             theme_vars: Vec::new(),
+            page: false,
+            page_viewport: 0.0,
+            content_inset: Json::Null,
+            device_inset: Json::Null,
             frozen: false,
             frozen_fatal: false,
             frozen_reason: Vec::new(),
@@ -375,7 +387,7 @@ impl Document {
         d.get_mut(HEAD).parent = Some(HTML);
         d.get_mut(BODY).parent = Some(HTML);
         d.get_mut(HTML).children = vec![HEAD, BODY];
-        d.safe_area_vars = css::content_safe_area_variables(&Json::Null);
+        d.apply_place();
         let mut scheme = Json::object();
         scheme.set("colorScheme", if dark { "dark" } else { "light" });
         d.apply_theme(&scheme);
@@ -523,8 +535,43 @@ impl Document {
         self.apply_theme(theme)
     }
 
-    pub fn apply_safe_area(&mut self, inset: &Json) -> bool {
-        let vars = css::content_safe_area_variables(inset);
+    /// The host's `safeArea` (`device` false) or `deviceSafeArea` inset (docs/sdk-v1.md §2.17). False when no
+    /// variable changed.
+    pub fn apply_safe_area(&mut self, inset: &Json, device: bool) -> bool {
+        if device {
+            self.device_inset = inset.clone();
+        } else {
+            self.content_inset = inset.clone();
+        }
+        self.apply_place()
+    }
+
+    /// The host's `surface` (docs/sdk-v1.md §2.19): a profile page or a bubble, and the page's viewport. False when no
+    /// variable changed.
+    pub fn apply_surface(&mut self, page: bool, viewport: f64) -> bool {
+        self.page = page;
+        self.page_viewport = viewport;
+        self.apply_place()
+    }
+
+    pub fn page(&self) -> bool {
+        self.page
+    }
+
+    pub fn page_viewport(&self) -> f64 {
+        self.page_viewport
+    }
+
+    /// Both safe-area layers and the viewport on the place the host's `surface` names. False when no variable
+    /// changed.
+    fn apply_place(&mut self) -> bool {
+        let mut vars = css::safe_area_variables(&self.device_inset, self.page);
+        vars.extend(css::content_safe_area_variables(&self.content_inset, self.page));
+        if self.page_viewport > 0.0 {
+            let mut value = twidget_json::number(self.page_viewport).into_bytes();
+            value.extend_from_slice(b"px");
+            vars.push((css::VIEWPORT_HEIGHT_VARIABLE.as_bytes().to_vec(), value));
+        }
         if vars == self.safe_area_vars {
             return false;
         }

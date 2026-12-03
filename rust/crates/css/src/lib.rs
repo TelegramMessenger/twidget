@@ -1541,29 +1541,79 @@ pub fn theme_variables(theme: &Json) -> Variables {
     vars
 }
 
-/// The `--tg-content-safe-area-*` properties of the host's `safeArea` message (docs/sdk-v1.md §2.17): all
-/// six, each inset 0–64 and corner 0–200 px at two decimals, anything else 0px.
-pub fn content_safe_area_variables(inset: &Json) -> Variables {
+const DEVICE_SAFE_AREA_VARS: [(&str, &str); 4] = [
+    ("top", "--tg-safe-area-inset-top"),
+    ("right", "--tg-safe-area-inset-right"),
+    ("bottom", "--tg-safe-area-inset-bottom"),
+    ("left", "--tg-safe-area-inset-left"),
+];
+
+/// The page ceiling of profile.json's `tables.surfaces.profile.height.max` (provisional).
+pub const PAGE_MAX_HEIGHT: f64 = 4000.0;
+/// `--tg-viewport-height` (the widget's whole area on a profile page, edge to edge).
+pub const VIEWPORT_HEIGHT_VARIABLE: &str = "--tg-viewport-height";
+
+/// One inset of a place's table (profile.json `tables.surfaces`): a finite number in 0…max (max < 0: no maximum)
+/// at two decimals, anything else 0.
+fn inset_px(value: &Json, max: f64) -> Vec<u8> {
+    let mut n = value.as_number(0.0);
+    if !n.is_finite() || n < 0.0 || (max >= 0.0 && n > max) {
+        n = 0.0;
+    }
+    let mut out = twidget_json::number((n * 100.0).round() / 100.0).into_bytes();
+    out.extend_from_slice(b"px");
+    out
+}
+
+/// The `--tg-content-safe-area-*` properties of the host's `safeArea` message (docs/sdk-v1.md §2.17): all six at
+/// two decimals. In a bubble each inset 0–64 and corner 0–200 px; on a profile page (`page`, §2.19) any finite
+/// inset ≥ 0 and the corners 0; anything else 0px. Twin of `contentSafeAreaVariables` in sdk-policy.ts.
+pub fn content_safe_area_variables(inset: &Json, page: bool) -> Variables {
     SAFE_AREA_VARS
         .iter()
         .map(|(field, name)| {
-            let max = if field.starts_with("corner") { 200.0 } else { 64.0 };
-            let mut n = inset[*field].as_number(0.0);
-            if !n.is_finite() || n < 0.0 || n > max {
-                n = 0.0;
-            }
-            let mut value = twidget_json::number((n * 100.0).round() / 100.0).into_bytes();
-            value.extend_from_slice(b"px");
-            (name.as_bytes().to_vec(), value)
+            let corner = field.starts_with("corner");
+            // A page has no corners and no upper bound on a side (a large system font, a foldable, Split View).
+            let max = if page {
+                if corner { 0.0 } else { -1.0 }
+            } else if corner {
+                200.0
+            } else {
+                64.0
+            };
+            (name.as_bytes().to_vec(), inset_px(&inset[*field], max))
         })
         .collect()
 }
 
-/// A name `theme_variables` or `content_safe_area_variables` may set: the widget's own style ops cannot
+/// The `--tg-safe-area-inset-*` properties of the host's `deviceSafeArea` message (docs/sdk-v1.md §2.17), the
+/// device's edges: all four at two decimals, any finite value ≥ 0 on a profile page, always 0px in a bubble. Twin of
+/// `safeAreaVariables` in sdk-policy.ts.
+pub fn safe_area_variables(inset: &Json, page: bool) -> Variables {
+    DEVICE_SAFE_AREA_VARS
+        .iter()
+        .map(|(field, name)| (name.as_bytes().to_vec(), if page { inset_px(&inset[*field], -1.0) } else { b"0px".to_vec() }))
+        .collect()
+}
+
+/// A profile page's viewport as the host's `surface` message gives it (docs/sdk-v1.md §2.19): a finite number in
+/// 1…`PAGE_MAX_HEIGHT` at two decimals, anything else and every bubble 0 (no `--tg-viewport-height`). Twin of
+/// `checkViewportHeight` in sdk-policy.ts.
+pub fn page_viewport_height(page: bool, height: &Json) -> f64 {
+    let h = height.as_number(0.0);
+    if !page || !h.is_finite() || h <= 0.0 || h > PAGE_MAX_HEIGHT {
+        return 0.0;
+    }
+    (h * 100.0).round() / 100.0
+}
+
+/// A name `theme_variables`, either safe-area layer or the viewport may set: the widget's own style ops cannot
 /// set it on the root.
 pub fn is_theme_variable(name: &[u8]) -> bool {
     name == b"--tg-color-scheme"
+        || name == VIEWPORT_HEIGHT_VARIABLE.as_bytes()
         || SAFE_AREA_VARS.iter().any(|(_, v)| v.as_bytes() == name)
+        || DEVICE_SAFE_AREA_VARS.iter().any(|(_, v)| v.as_bytes() == name)
         || BUTTON_VARS.iter().any(|(_, v)| v.as_bytes() == name)
         || TEXT_VARS.iter().any(|(_, v, _)| v.as_bytes() == name)
         || THEME_KEYS.iter().any(|k| theme_variable_name(k) == name)
