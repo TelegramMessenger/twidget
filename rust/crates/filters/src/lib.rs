@@ -226,22 +226,32 @@ fn box_pass(src: &[f32], dst: &mut [f32], w: i32, h: i32, r: i32, horizontal: bo
 
 const MAX_SIGMA: f32 = 100000.0;
 
+/// `len` zeroed floats, or `None` when the memory is not there.
+fn zeroed(len: usize) -> Option<Vec<f32>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).ok()?;
+    v.resize(len, 0.0);
+    Some(v)
+}
+
 /// A Gaussian of standard deviation `sigma` px as three box blurs (the box sizes SVG's feGaussianBlur gives).
+/// `None` when the memory for it is not there.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn gaussian(px: &mut [f32], w: i32, h: i32, sigma: f32) {
+fn gaussian(px: &mut [f32], w: i32, h: i32, sigma: f32) -> Option<()> {
     if !(sigma >= 0.5) {
-        return; // NaN too
+        return Some(()); // NaN too
     }
     // An infinite or huge deviation (a scale or amount from a painter) is the same blur as this one at any size an
     // image has, and keeps the radius an int.
     let sigma = min(sigma, MAX_SIGMA);
     let d = (sigma * 3.0 * (2.0 * PI).sqrt() / 4.0 + 0.5).floor() as i32;
     let r = 1.max(d / 2);
-    let mut tmp = vec![0.0f32; px.len()];
+    let mut tmp = zeroed(px.len())?;
     for _ in 0..3 {
         box_pass(px, &mut tmp, w, h, r, true);
         box_pass(&tmp, px, w, h, r, false);
     }
+    Some(())
 }
 
 /// Runs `filters` in order over premultiplied 8-bit pixels, in place: `height` rows of `width` pixels,
@@ -249,19 +259,28 @@ fn gaussian(px: &mut [f32], w: i32, h: i32, sigma: f32) {
 /// machine) rather than R, G, B, A. `scale`: device px per CSS px, for blur radii and shadow offsets.
 ///
 /// The C++ reads and writes past a buffer too short for its rows (undefined behaviour); this leaves such a
-/// buffer as it is.
+/// buffer as it is. When the memory for the pass is not there, the pixels stay as they were too.
 pub fn filter_pixels(pixels: &mut [u8], w: i32, h: i32, stride: usize, bgra: bool, filters: &[Filter], scale: f32) {
+    try_filter_pixels(pixels, w, h, stride, bgra, filters, scale);
+}
+
+/// [`filter_pixels`], false when the memory for the pass was not there (the pixels as they were): the pass works
+/// in up to three float copies of the image, 48 bytes a pixel, and a caller that must not end its process on an
+/// allocation (a client drawing what another process sent) asks for them this way.
+pub fn try_filter_pixels(pixels: &mut [u8], w: i32, h: i32, stride: usize, bgra: bool, filters: &[Filter], scale: f32) -> bool {
     if w <= 0 || h <= 0 || filters.is_empty() {
-        return;
+        return true;
     }
     let (wu, hu) = (w as usize, h as usize);
     let needed = (hu - 1).checked_mul(stride).and_then(|rows| rows.checked_add(wu.checked_mul(4)?));
     if needed.is_none_or(|n| n > pixels.len()) {
-        return;
+        return true;
     }
     // Premultiplied R, G, B, A in floats, whatever the bytes' order.
     let (red, blue) = if bgra { (2, 0) } else { (0, 2) };
-    let mut px = vec![0.0f32; wu * hu * 4];
+    let Some(mut px) = wu.checked_mul(hu).and_then(|n| n.checked_mul(4)).and_then(zeroed) else {
+        return false;
+    };
     for y in 0..hu {
         for x in 0..wu {
             let s = &pixels[y * stride + x * 4..][..4];
@@ -289,10 +308,14 @@ pub fn filter_pixels(pixels: &mut [u8], w: i32, h: i32, stride: usize, bgra: boo
                 p[3] = na;
             }
         } else if f.kind == FilterKind::Blur {
-            gaussian(&mut px, w, h, f.amount * scale);
+            if gaussian(&mut px, w, h, f.amount * scale).is_none() {
+                return false;
+            }
         } else if f.kind == FilterKind::DropShadow {
             // The alpha in the shadow's colour, blurred and moved, under the image.
-            let mut shadow = vec![0.0f32; px.len()];
+            let Some(mut shadow) = zeroed(px.len()) else {
+                return false;
+            };
             // Past the image either way the shadow misses it; NaN is no offset.
             let reach = w.wrapping_add(h) as f32;
             let offset = |v: f32| -> i32 {
@@ -318,7 +341,9 @@ pub fn filter_pixels(pixels: &mut [u8], w: i32, h: i32, stride: usize, bgra: boo
                     d[3] = a;
                 }
             }
-            gaussian(&mut shadow, w, h, f.amount * scale / 2.0);
+            if gaussian(&mut shadow, w, h, f.amount * scale / 2.0).is_none() {
+                return false;
+            }
             for (p, s) in px.chunks_exact_mut(4).zip(shadow.chunks_exact(4)) {
                 let under = 1.0 - p[3];
                 for c in 0..4 {
@@ -338,4 +363,5 @@ pub fn filter_pixels(pixels: &mut [u8], w: i32, h: i32, stride: usize, bgra: boo
             d[3] = byte(s[3]);
         }
     }
+    true
 }
