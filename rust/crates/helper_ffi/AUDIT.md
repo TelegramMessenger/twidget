@@ -2,12 +2,13 @@
 
 The one crate of the widget helper with `unsafe` (rust/PLAN.md, "The one `unsafe` layer"; `tools/unsafe_report.py`'s
 `ALLOWED`). It is the C ABI the C++ OS glue calls instead of `_other/widget_helper_renderer.cpp`'s `WidgetHelper::Serve`:
-`tw_helper_serve` and `tw_helper_free` in `include/twidget_helper.h`. Everything under it is `twidget_helper::serve` and
-the crates it links, all `#![forbid(unsafe_code)]` but the helper's allocator, nova-safe's `nova_meter` (below, "The
-global allocator").
+`tw_helper_serve` and `tw_helper_free` in `include/twidget_helper.h`. Everything under it is `twidget_helper::serve`, or
+`twidget_helper::highlight::serve` in a highlighting helper, and the crates they link, all `#![forbid(unsafe_code)]` but
+the helper's allocator, nova-safe's `nova_meter` (below, "The global allocator"), and libprisma and UnigramDev's regress,
+whose `unsafe` this build's features leave out (`tools/unsafe_report.py`, shown there as excluded).
 
 What crosses: byte buffers (the stream's bytes both ways, the build, the lockdown's text, the reason, the CSPRNG's bytes)
-and numbers (sizes, clocks, a time-zone offset, a bool). The glue's two context pointers cross back to it unread. Rust
+and numbers (sizes, clocks, a time-zone offset, two bools). The glue's two context pointers cross back to it unread. Rust
 never touches a descriptor, a handle, a C++ object or a C string.
 
 ## The `unsafe` in `src/lib.rs`
@@ -28,7 +29,7 @@ and impl has a `// SAFETY:` note (`clippy::undocumented_unsafe_blocks` is `deny`
 | 18 | `CPlatform::random` | `random(context, out, size)` with Rust's buffer | `out` writable for `size`; the callback fills at most `size` (fewer leaves Rust's zeros, never uninitialised memory) | Rust (the buffer), the C caller | `oracle.rs` sessions (the date probe's `crypto.getRandomValues`) |
 | 19 | `borrowed` (an `unsafe fn`) | | `data` NULL or readable for `size` bytes for `'a` | its two callers (21, 22), each with the C caller's promise | |
 | 20 | `borrowed`'s body | `slice::from_raw_parts(data, size)` | non-NULL, `size` ≠ 0 and ≤ `isize::MAX` (checked first, else empty), readable (the caller's promise) | `borrowed`'s checks and its `# Safety` | `sizes_no_buffer_has_are_empty` (unit), every serving |
-| 21 | `tw_helper_serve`'s lockdown closure | `lockdown(context, &size)`, then its text borrowed and copied at once | the text readable for `*size` bytes until `tw_helper_serve` returns; called once, on the serving thread | the C caller (the lockdown table) | `a_failed_lockdown_is_the_reason_and_the_refusal` (`abi.rs`), `failing_streams_…` (`oracle.rs`) |
+| 21 | `tw_helper_serve`'s lockdown closure | `lockdown(context, &size)`, then its text borrowed and copied at once | the text readable for `*size` bytes until `tw_helper_serve` returns; called once, on the serving thread | the C caller (the lockdown table) | `a_failed_lockdown_is_the_reason_and_the_refusal`, `a_refused_highlighting_serving_reads_no_request` (`abi.rs`), `failing_streams_…` (`oracle.rs`) |
 | 22 | `tw_helper_serve` | `build` borrowed for the call | NULL or readable for `build_size` bytes during the call | the C caller | every serving; empty and 64 MiB builds in `builds_empty_and_huge_…` and `failing_streams_…` |
 | 23 | `tw_helper_serve` | `reason_size.as_mut()` | NULL (then nothing is served) or a valid, aligned, writable `size_t` | the C caller | every serving; NULL in `null_arguments_…` and `broken_contracts_…` |
 | 24 | `tw_helper_serve` | the three tables read through `as_ref().copied()` | each NULL (refused with a reason) or a valid table, read once, at entry | the C caller | every serving; each NULL table and NULL callback in `null_arguments_…`, `broken_contracts_…` |
@@ -63,7 +64,7 @@ allocation and free, on the renderer's allocations too.
 `Glue` holds the callbacks behind a `Guard` (a mutex over `open` and a count of running calls, and a condition variable).
 Every call into the glue goes through `Guard::run`: under the lock it checks `open` and counts itself in, then calls the
 glue without the lock, then counts itself out and wakes `close` at zero. `tw_helper_serve` calls `Guard::close` after
-`twidget_helper::serve` returned: under the lock it clears `open`, then waits until no call runs. So:
+the serving returned: under the lock it clears `open`, then waits until no call runs. So:
 
 - a call that entered before `close` finishes before `tw_helper_serve` returns, and the glue may free its contexts and
   tables the moment it returns;
@@ -103,6 +104,8 @@ panic's message, then an abnormal exit, and `tw_helper_serve` never returns).
   thread, the glue's host thread, the served host's threads, the serving thread).
 - `steady_micros`: on the glue's host thread (the tap's records), tapped servings only.
 - `tw_helper_free`: any thread, once per reason.
+- A highlighting serving makes every call on the serving thread: `read`, `write` (Ready and the answers) and the
+  lockdown, which it requires; it calls no platform callback and starts no thread.
 
 ## Lifetimes
 

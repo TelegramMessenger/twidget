@@ -9,6 +9,7 @@
 //! - [`glue`]: `tgw/tgw_hosted_glue.{h,cpp}`, a hosted widget's renderer: a renderer end on `twidget_document`'s
 //!   engine behind the platform's controls;
 //! - [`serve`]: `_other/widget_helper_renderer.cpp`, the helper's stream served with this glue;
+//! - [`highlight`]: a highlighting helper's serving, code tokenized by libprisma over the grammars Telegram sends;
 //! - [`seams`]: the renderer and platform the glue is written against (widget-sandbox's `renderer.h` and
 //!   `remote_hosted.h`).
 
@@ -17,6 +18,7 @@
 pub mod cursor;
 pub mod forward;
 pub mod glue;
+pub mod highlight;
 pub mod rules;
 pub mod seams;
 pub mod serve;

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/animations", "crates/base64", "crates/bench", "crates/canvas", "crates/compositor", "crates/computed_style", "crates/css", "crates/cstd", "crates/document", "crates/encode", "crates/ends", "crates/events", "crates/filters", "crates/helper", "crates/helper_ffi", "crates/litehtml", "crates/paint", "crates/png", "crates/remote", "crates/renderer", "crates/replay", "crates/shadow", "crates/wire"]
+members = ["crates/animations", "crates/base64", "crates/bench", "crates/canvas", "crates/compositor", "crates/computed_style", "crates/css", "crates/cstd", "crates/document", "crates/encode", "crates/ends", "crates/events", "crates/filters", "crates/helper", "crates/helper_ffi", "crates/litehtml", "crates/paint", "crates/png", "crates/remote", "crates/renderer", "crates/replay", "crates/shadow", "crates/wire", "memchr"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,9 +23,11 @@ field_reassign_with_default = "allow"
 
 # nova-safe's own copies of crates.io crates with their `unsafe` removed, which the helper links through
 # widget-sandbox's engine: cargo applies a workspace's patches only from the root, so nova-safe's are repeated here.
+# memchr is this workspace's own safe stand-in (memchr/), for the searches libprisma's regress makes.
 [patch.crates-io]
 bitflags = { path = "../../nova-safe/oxc/vendor/bitflags" }
 cow-utils = { path = "../../nova-safe/oxc/vendor/cow-utils" }
+memchr = { path = "memchr" }
 num-traits = { path = "../../nova-safe/num-traits" }
 unicode-id-start = { path = "../../nova-safe/oxc/vendor/unicode-id-start" }
 

@@ -36,9 +36,9 @@ typedef struct tw_helper_lockdown {
     const uint8_t* (*lockdown)(void* context, size_t* size);
 } tw_helper_lockdown;
 
-/* Serves the stream until it ends, on the calling thread: why it ended (`*reason_size` bytes to free with tw_helper_free), or NULL and 0 when it ended as it should; `build` is the stamp's build (`build_size` bytes, NULL for none), `lockdown` may be NULL (no lockdown), `tapped` runs every widget through the Debug tap on `steady_micros`; a NULL `stream` or `platform`, or a NULL callback in any table, serves nothing and returns why; a NULL `reason_size` serves nothing and returns NULL. Every widget is destroyed and no callback runs once it returned, so the tables and their contexts may go then. */
+/* Serves the stream until it ends, on the calling thread: why it ended (`*reason_size` bytes to free with tw_helper_free), or NULL and 0 when it ended as it should; `build` is the stamp's build (`build_size` bytes, NULL for none), `lockdown` may be NULL (no lockdown), `tapped` runs every widget through the Debug tap on `steady_micros`; `highlight` serves code highlighting instead (twidget_helper::highlight: an opening with the build and the grammars, then requests answered with their tokens), only behind a lockdown: with a NULL `lockdown` it serves nothing and returns why; the platform table is still required, and neither it nor `tapped` is used then; a NULL `stream` or `platform`, or a NULL callback in any table, serves nothing and returns why; a NULL `reason_size` serves nothing and returns NULL. Every widget is destroyed and no callback runs once it returned, so the tables and their contexts may go then. */
 uint8_t* tw_helper_serve(const tw_helper_stream* stream, const tw_helper_platform* platform, const uint8_t* build, size_t build_size,
-                         const tw_helper_lockdown* lockdown, bool tapped, size_t* reason_size);
+                         const tw_helper_lockdown* lockdown, bool tapped, bool highlight, size_t* reason_size);
 
 /* Frees a reason tw_helper_serve returned, with its `*reason_size`, once; NULL does nothing. */
 void tw_helper_free(uint8_t* bytes, size_t size);

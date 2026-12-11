@@ -35,7 +35,11 @@ Safety:
    precondition.
 2. No registry dependency in the helper's build, unless it has no `unsafe` (`tools/unsafe_report.py`
    counts the whole linked tree) and earns its place. Default: std only, as tlottie and nova-safe's
-   engine crates do. What std and rustc do is trusted; nothing else is.
+   engine crates do. What std and rustc do is trusted; nothing else is. The report excludes only two
+   crates' `unsafe`, each known by its exact source: libprisma's C interface, which its `c-api` feature
+   alone compiles, and UnigramDev's regress at the revision libprisma pins, read there site by site,
+   with exactly the features the helper's own dependencies give it (`std`, `prohibit-unsafe`,
+   `index-positions`); anything else in them, and nova-safe's own `regress`, counts.
 3. Hostile input never panics. A panic is still memory-safe, but it stops a widget the C++ would have
    kept; decoders, parsers and every entry point are fuzzed for it. Sizes a widget chooses go through
    `try_reserve` or a cap before they allocate: Rust aborts on allocation failure, and one helper serves

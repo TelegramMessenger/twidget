@@ -1,8 +1,9 @@
 //! The C ABI between the widget helper's C++ OS glue and its serving in Rust (`include/twidget_helper.h`, rust/PLAN.md
 //! stage H2): the glue keeps the entry point, the channel it adopted, the lockdown and the OS's answers, and hands
 //! [`tw_helper_serve`] the stream as read, write and shutdown callbacks and the OS's answers as a platform table;
-//! everything past them is [`twidget_helper::serve`], which is safe. Only byte buffers and numbers cross: Rust never
-//! touches a descriptor or a handle, and the glue's context pointers are passed back to it as they came.
+//! everything past them is [`twidget_helper::serve`], or [`twidget_helper::highlight::serve`] in a highlighting helper,
+//! which are safe. Only byte buffers and numbers cross: Rust never touches a descriptor or a handle, and the glue's
+//! context pointers are passed back to it as they came.
 //!
 //! The one crate of the helper with `unsafe` (tools/unsafe_report.py): the types of the glue's callbacks, the calls to
 //! them, its tables and buffers read through raw pointers, the reason handed over and taken back, and the promise that
@@ -171,16 +172,23 @@ impl Glue {
         self.guard.run(0, || unsafe { (self.steady_micros)(self.platform) })
     }
 
-    /// `twidget_helper::serve` on the glue's stream and platform, the tap on its steady micros when `tapped`; once it
-    /// returned no callback runs.
-    fn serve(self: Arc<Glue>, build: &[u8], lockdown: Option<&dyn Fn() -> Vec<u8>>, tapped: bool) -> Vec<u8> {
-        let stream: Arc<dyn Stream> = Arc::new(CStream(Arc::clone(&self)));
-        let platform: Arc<dyn Platform> = Arc::new(CPlatform(Arc::clone(&self)));
-        let tap = tapped.then(|| {
-            let glue = Arc::clone(&self);
-            Arc::new(move || glue.micros()) as SteadyMicros
-        });
-        let reason = twidget_helper::serve(stream, build, lockdown, platform, tap);
+    /// `twidget_helper::serve` on the glue's stream and platform, the tap on its steady micros when `tapped`, or
+    /// `twidget_helper::highlight::serve` on its stream when `highlight`, which serves nothing without a lockdown; once
+    /// it returned no callback runs.
+    fn serve(self: Arc<Glue>, build: &[u8], lockdown: Option<&dyn Fn() -> Vec<u8>>, tapped: bool, highlight: bool) -> Vec<u8> {
+        let reason = match (highlight, lockdown) {
+            (true, Some(lockdown)) => twidget_helper::highlight::serve(&CStream(Arc::clone(&self)), build, lockdown),
+            (true, None) => b"tw_helper_serve: no lockdown to highlight behind".to_vec(),
+            (false, lockdown) => {
+                let stream: Arc<dyn Stream> = Arc::new(CStream(Arc::clone(&self)));
+                let platform: Arc<dyn Platform> = Arc::new(CPlatform(Arc::clone(&self)));
+                let tap = tapped.then(|| {
+                    let glue = Arc::clone(&self);
+                    Arc::new(move || glue.micros()) as SteadyMicros
+                });
+                twidget_helper::serve(stream, build, lockdown, platform, tap)
+            }
+        };
         self.guard.close();
         reason
     }
@@ -278,8 +286,10 @@ fn entry<R>(body: impl FnOnce() -> R) -> R {
 /// `WidgetHelper::Serve`: serves the glue's stream until it ends, on the calling thread, and returns why it ended,
 /// `*reason_size` bytes to free with [`tw_helper_free`], or NULL and 0 when it ended as it should. `lockdown` runs once
 /// the opening was accepted (NULL: no lockdown); `tapped` serves every widget through the Debug tap on the platform's
-/// steady micros. A NULL `stream` or `platform`, or a NULL callback in a table, serves nothing and says so; a NULL
-/// `reason_size` serves nothing and returns NULL. Every widget is destroyed and no callback runs once it returned.
+/// steady micros; `highlight` serves code highlighting instead ([`twidget_helper::highlight::serve`]), only behind a
+/// lockdown: with a NULL `lockdown` it serves nothing and says so. A NULL `stream` or `platform`, or a NULL callback in
+/// a table, serves nothing and says so; a NULL `reason_size` serves nothing and returns NULL. Every widget is destroyed
+/// and no callback runs once it returned.
 ///
 /// # Safety
 /// `stream`, `platform` and `lockdown` are NULL or point to their tables, readable during the call; each callback of
@@ -295,6 +305,7 @@ pub unsafe extern "C" fn tw_helper_serve(
     build_size: usize,
     lockdown: *const TwHelperLockdown,
     tapped: bool,
+    highlight: bool,
     reason_size: *mut usize,
 ) -> *mut u8 {
     entry(|| {
@@ -316,7 +327,7 @@ pub unsafe extern "C" fn tw_helper_serve(
                 });
                 // SAFETY: the caller's promise: `build` NULL or readable for `build_size` bytes during the call.
                 let build = unsafe { borrowed(build, build_size) };
-                Arc::new(glue).serve(build, lock.as_ref().map(|f| f as &dyn Fn() -> Vec<u8>), tapped)
+                Arc::new(glue).serve(build, lock.as_ref().map(|f| f as &dyn Fn() -> Vec<u8>), tapped, highlight)
             }
         };
         hand_over(reason, reason_size)

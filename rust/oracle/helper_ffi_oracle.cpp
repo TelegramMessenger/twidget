@@ -495,7 +495,7 @@ private:
             const auto lockdown = tw_helper_lockdown{_glue, &GlueLockdown};
             auto size = size_t();
             const auto reason = tw_helper_serve(&stream, &platform, reinterpret_cast<const uint8_t*>(_setup.build.data()), _setup.build.size(),
-                                                _setup.lockdown ? &lockdown : nullptr, _setup.tapped, &size);
+                                                _setup.lockdown ? &lockdown : nullptr, _setup.tapped, false, &size);
             _glue->returned = true;
             _reason = Taken(reason, size);
         } else {
@@ -837,11 +837,11 @@ void Negative(In &in) {
     case 'z': { // NULL reason_size, then NULL tables and callbacks: nothing served, no callback called.
         const auto glue = new Glue();
         auto [stream, platform] = table(glue);
-        const auto nothing = tw_helper_serve(&stream, &platform, nullptr, 0, nullptr, false, nullptr);
+        const auto nothing = tw_helper_serve(&stream, &platform, nullptr, 0, nullptr, false, false, nullptr);
         out.flag(nothing == nullptr).u64(glue->calls);
         const auto reasons = [&](const tw_helper_stream *s, const tw_helper_platform *p, const tw_helper_lockdown *l) {
             auto size = size_t(77);
-            const auto reason = tw_helper_serve(s, p, nullptr, 0, l, false, &size);
+            const auto reason = tw_helper_serve(s, p, nullptr, 0, l, false, false, &size);
             out.str(Taken(reason, size));
         };
         reasons(nullptr, &platform, nullptr);

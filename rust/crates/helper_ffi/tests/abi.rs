@@ -1,7 +1,8 @@
 //! The C ABI called as a C caller would, with callbacks of the test's own: what it serves with an opening and no widget
 //! (no engine runs, so these hold in a debug build too), what it refuses, its reason handed over and freed, the
 //! guard's promise that no callback runs after it returned, and a panic aborting the process rather than unwinding
-//! into the caller. The comparison with the C++ serving and its negative cases from C++ are `oracle.rs`.
+//! into the caller; a highlighting serving's answer, and its refusals reading nothing past the opening. The comparison
+//! with the C++ serving and its negative cases from C++ are `oracle.rs`.
 
 use std::ffi::c_void;
 use std::process::Command;
@@ -128,14 +129,14 @@ fn opening(build: &[u8]) -> Vec<u8> {
     encode(0, Kind::HostingOpening, MAX_OPENING_BYTES, &fields).expect("an opening")
 }
 
-/// Serves `g`'s input with its tables (the lockdown's when `lock`) and returns the reason as tw_helper_serve handed it
-/// over, freed through tw_helper_free.
-fn serve(g: &Glue, build: &[u8], lock: bool, tapped: bool) -> Option<Vec<u8>> {
+/// Serves `g`'s input with its tables (the lockdown's when `lock`), code highlighting when `highlight`, and returns the
+/// reason as tw_helper_serve handed it over, freed through tw_helper_free.
+fn serve(g: &Glue, build: &[u8], lock: bool, tapped: bool, highlight: bool) -> Option<Vec<u8>> {
     let (stream, platform, lockdown) = tables(g);
     let mut size = 0usize;
     let lockdown: *const TwHelperLockdown = if lock { &lockdown } else { std::ptr::null() };
     // SAFETY: the tables, the build and the size live through the call, and the callbacks keep the header's contract.
-    let reason = unsafe { tw_helper_serve(&stream, &platform, build.as_ptr(), build.len(), lockdown, tapped, &mut size) };
+    let reason = unsafe { tw_helper_serve(&stream, &platform, build.as_ptr(), build.len(), lockdown, tapped, highlight, &mut size) };
     g.returned.store(true, Ordering::SeqCst);
     assert_eq!(reason.is_null(), size == 0, "NULL exactly for no reason");
     if reason.is_null() {
@@ -171,7 +172,7 @@ fn frames(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 fn an_opening_is_answered_ready_with_its_lockdown_or_without_one() {
     for (lock, tapped) in [(true, false), (false, false), (true, true), (false, true)] {
         let g = Glue { input: Mutex::new(opening(BUILD)), ..Glue::default() };
-        assert_eq!(serve(&g, BUILD, lock, tapped), None, "the stream's end");
+        assert_eq!(serve(&g, BUILD, lock, tapped, false), None, "the stream's end");
         assert_eq!(g.lockdowns.load(Ordering::SeqCst), usize::from(lock));
         assert_eq!(frames(&g.output.lock().unwrap()), [(Kind::Ready as u8, Vec::new())], "lock {lock}");
         assert_eq!(g.late.load(Ordering::SeqCst), 0);
@@ -181,17 +182,17 @@ fn an_opening_is_answered_ready_with_its_lockdown_or_without_one() {
 #[test]
 fn a_failed_lockdown_is_the_reason_and_the_refusal() {
     let g = Glue { input: Mutex::new(opening(BUILD)), lockdown: b"no seatbelt".to_vec(), ..Glue::default() };
-    assert_eq!(serve(&g, BUILD, true, false).as_deref(), Some(&b"no seatbelt"[..]));
+    assert_eq!(serve(&g, BUILD, true, false, false).as_deref(), Some(&b"no seatbelt"[..]));
     assert_eq!(frames(&g.output.lock().unwrap()), [(Kind::Refused as u8, b"no seatbelt".to_vec())]);
 }
 
 #[test]
 fn builds_empty_and_huge_are_refused_by_their_quote() {
     let g = Glue { input: Mutex::new(opening(BUILD)), ..Glue::default() };
-    assert_eq!(serve(&g, &[], true, false).as_deref(), Some(&b"build \"abi-tests\", this end's is \"\""[..]));
+    assert_eq!(serve(&g, &[], true, false, false).as_deref(), Some(&b"build \"abi-tests\", this end's is \"\""[..]));
     let huge = vec![b'b'; 64 << 20];
     let g = Glue { input: Mutex::new(opening(BUILD)), ..Glue::default() };
-    let reason = serve(&g, &huge, true, false).expect("a refusal");
+    let reason = serve(&g, &huge, true, false, false).expect("a refusal");
     assert!(reason.starts_with(b"build \"abi-tests\", this end's is \"bbbb") && reason.ends_with(b"...\"") && reason.len() < 200);
     assert_eq!(g.lockdowns.load(Ordering::SeqCst), 0, "no lockdown for a refused opening");
 }
@@ -199,14 +200,14 @@ fn builds_empty_and_huge_are_refused_by_their_quote() {
 #[test]
 fn streams_that_end_or_fail_end_the_serving() {
     let g = Glue::default();
-    assert_eq!(serve(&g, BUILD, true, false), None, "an empty stream ends as it should");
+    assert_eq!(serve(&g, BUILD, true, false, false), None, "an empty stream ends as it should");
     assert!(g.output.lock().unwrap().is_empty());
     let mut cut = opening(BUILD);
     cut.truncate(20);
     let g = Glue { input: Mutex::new(cut), ..Glue::default() };
-    assert_eq!(serve(&g, BUILD, true, false).as_deref(), Some(&b"the stream ended inside a frame"[..]));
+    assert_eq!(serve(&g, BUILD, true, false, false).as_deref(), Some(&b"the stream ended inside a frame"[..]));
     let g = Glue { input: Mutex::new(opening(BUILD)), fail_writes: true, ..Glue::default() };
-    assert_eq!(serve(&g, BUILD, true, false), None, "a stream whose writes fail still reads to its end");
+    assert_eq!(serve(&g, BUILD, true, false, false), None, "a stream whose writes fail still reads to its end");
 }
 
 #[test]
@@ -215,23 +216,108 @@ fn null_arguments_and_tables_serve_nothing() {
     let (stream, platform, lockdown) = tables(&g);
     // SAFETY: a NULL reason_size and NULL tables are within the header's contract: nothing is served.
     unsafe {
-        assert!(tw_helper_serve(&stream, &platform, BUILD.as_ptr(), BUILD.len(), &lockdown, false, std::ptr::null_mut()).is_null());
+        assert!(tw_helper_serve(&stream, &platform, BUILD.as_ptr(), BUILD.len(), &lockdown, false, false, std::ptr::null_mut()).is_null());
         let mut size = 5usize;
-        let reason = tw_helper_serve(std::ptr::null(), &platform, std::ptr::null(), 0, std::ptr::null(), false, &mut size);
+        let reason = tw_helper_serve(std::ptr::null(), &platform, std::ptr::null(), 0, std::ptr::null(), false, false, &mut size);
         assert_eq!(std::slice::from_raw_parts(reason, size), b"tw_helper_serve: no stream");
         tw_helper_free(reason, size);
         let blind = TwHelperPlatform { time_zone_offset: None, ..platform };
-        let reason = tw_helper_serve(&stream, &blind, std::ptr::null(), 0, std::ptr::null(), false, &mut size);
+        let reason = tw_helper_serve(&stream, &blind, std::ptr::null(), 0, std::ptr::null(), false, false, &mut size);
         assert_eq!(std::slice::from_raw_parts(reason, size), b"tw_helper_serve: the platform has no time_zone_offset");
         tw_helper_free(reason, size);
         let mute = TwHelperStream { write: None, ..stream };
-        let reason = tw_helper_serve(&mute, &platform, std::ptr::null(), 0, std::ptr::null(), false, &mut size);
+        let reason = tw_helper_serve(&mute, &platform, std::ptr::null(), 0, std::ptr::null(), false, false, &mut size);
         assert_eq!(std::slice::from_raw_parts(reason, size), b"tw_helper_serve: the stream has no write");
         tw_helper_free(reason, size);
         tw_helper_free(std::ptr::null_mut(), 0);
         tw_helper_free(std::ptr::null_mut(), 9);
     }
     assert_eq!(g.calls.load(Ordering::SeqCst), 0, "no callback of a refused call");
+}
+
+/// A highlighting message (twidget_helper::highlight): its body's size, then each string's length and bytes.
+fn highlight_message(strings: &[&[u8]]) -> Vec<u8> {
+    let body: Vec<u8> = strings.iter().flat_map(|s| [&(s.len() as u32).to_le_bytes()[..], s].concat()).collect();
+    [&(body.len() as u32).to_le_bytes()[..], &body].concat()
+}
+
+/// A highlighting opening of `build` with libprisma's grammars.
+fn highlight_opening(build: &[u8]) -> Vec<u8> {
+    let grammars = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../libprisma/libprisma/grammars.dat"));
+    highlight_message(&[build, &grammars.expect("libprisma's grammars")])
+}
+
+/// The first `n` bytes of `rest`, taken off it.
+fn take<'a>(rest: &mut &'a [u8], n: usize) -> &'a [u8] {
+    let (head, tail) = rest.split_at(n);
+    *rest = tail;
+    head
+}
+
+fn take_u32(rest: &mut &[u8]) -> u32 {
+    u32::from_le_bytes(take(rest, 4).try_into().unwrap())
+}
+
+fn take_str(rest: &mut &[u8]) -> Vec<u8> {
+    let n = take_u32(rest) as usize;
+    take(rest, n).to_vec()
+}
+
+/// A token of an answer: start, length, end, type and alias.
+type AnswerToken = (u32, u32, u32, Vec<u8>, Vec<u8>);
+
+/// An answer's tokens.
+fn answer_tokens(answer: &[u8]) -> Vec<AnswerToken> {
+    let mut rest = answer;
+    assert_eq!(take_u32(&mut rest) as usize, answer.len() - 4, "one whole answer");
+    let count = take_u32(&mut rest);
+    let tokens = (0..count)
+        .map(|_| (take_u32(&mut rest), take_u32(&mut rest), take_u32(&mut rest), take_str(&mut rest), take_str(&mut rest)))
+        .collect();
+    assert!(rest.is_empty(), "nothing after the tokens");
+    tokens
+}
+
+#[test]
+fn a_highlighting_serving_answers_through_the_abi() {
+    let input = [highlight_opening(BUILD), highlight_message(&[b"js", b"return 1;"])].concat();
+    let g = Glue { input: Mutex::new(input), ..Glue::default() };
+    assert_eq!(serve(&g, BUILD, true, false, true), None, "the stream's end");
+    assert_eq!(g.lockdowns.load(Ordering::SeqCst), 1);
+    let output = g.output.lock().unwrap();
+    assert_eq!(output[..4], [0; 4], "Ready first");
+    let tokens = answer_tokens(&output[4..]);
+    assert_eq!(tokens[0], (0, 6, 2, b"keyword".to_vec(), b"control-flow".to_vec()), "a type, its alias and a descendant");
+    assert_eq!(tokens[1], (0, 6, 2, Vec::new(), Vec::new()), "the plain text inside it");
+    let (mut top, mut covered) = (0, 0);
+    while top < tokens.len() {
+        covered += tokens[top].1;
+        top = tokens[top].2 as usize;
+    }
+    assert_eq!(covered, 9, "the top level covers the code");
+    assert!(g.input.lock().unwrap().is_empty());
+    assert_eq!(g.late.load(Ordering::SeqCst), 0);
+}
+
+/// Another build, a failed lockdown and no lockdown at all: no Ready, nothing written, and the request queued after
+/// the opening is never read (the test's read drains exactly what the helper took).
+#[test]
+fn a_refused_highlighting_serving_reads_no_request() {
+    let request = highlight_message(&[b"js", b"MARKED REQUEST"]);
+    let queued = |build: &[u8]| Mutex::new([highlight_opening(build), request.clone()].concat());
+    let g = Glue { input: queued(b"other"), ..Glue::default() };
+    assert_eq!(serve(&g, BUILD, true, false, true).as_deref(), Some(&b"build \"other\", this end's is \"abi-tests\""[..]));
+    assert_eq!((g.lockdowns.load(Ordering::SeqCst), &g.input.lock().unwrap()[..]), (0, &request[..]));
+    assert!(g.output.lock().unwrap().is_empty());
+    let g = Glue { input: queued(BUILD), lockdown: b"no seatbelt".to_vec(), ..Glue::default() };
+    assert_eq!(serve(&g, BUILD, true, false, true).as_deref(), Some(&b"no seatbelt"[..]));
+    assert_eq!((g.lockdowns.load(Ordering::SeqCst), &g.input.lock().unwrap()[..]), (1, &request[..]));
+    assert!(g.output.lock().unwrap().is_empty());
+    let g = Glue { input: queued(BUILD), ..Glue::default() };
+    assert_eq!(serve(&g, BUILD, false, false, true).as_deref(), Some(&b"tw_helper_serve: no lockdown to highlight behind"[..]));
+    assert_eq!(g.input.lock().unwrap().len(), highlight_opening(BUILD).len() + request.len(), "not even the opening read");
+    assert!(g.output.lock().unwrap().is_empty());
+    assert_eq!(g.calls.load(Ordering::SeqCst), 0);
 }
 
 /// Re-runs this test binary on one test with `TW_ABI_DEATH` set: how it ended and what it wrote to stderr.
@@ -250,7 +336,7 @@ fn child(test: &str) -> (std::process::ExitStatus, String) {
 fn a_panicking_callback_aborts_the_process() {
     if std::env::var_os("TW_ABI_DEATH").is_some() {
         let g = Glue { input: Mutex::new(opening(BUILD)), panic_in_read: true, ..Glue::default() };
-        let _ = serve(&g, BUILD, true, false);
+        let _ = serve(&g, BUILD, true, false, false);
         eprintln!("tw_helper_serve returned after a panic");
         return;
     }

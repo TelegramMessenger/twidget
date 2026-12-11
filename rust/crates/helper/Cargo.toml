@@ -1,6 +1,6 @@
 [package]
 name = "twidget_helper"
-description = "The widget helper's tdesktop glue and its serving: the hosted wire's 0xFF controls, the renderer rules, the Debug tap, the cursor styles, the hosted glue, and the stream served with them"
+description = "The widget helper's tdesktop glue and its serving: the hosted wire's 0xFF controls, the renderer rules, the Debug tap, the cursor styles, the hosted glue, the stream served with them, and a highlighting helper's stream served with libprisma's tokens"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+libprisma = { path = "../../../../libprisma/rust" }
+# libprisma's regress with index positions too: prohibit-unsafe alone keeps its pointer positions (tools/unsafe_report.py).
+regress = { git = "https://github.com/UnigramDev/regress", rev = "7c02c03a8a8c2fbddb74c167f15c3875247ebb69", default-features = false, features = ["index-positions"] }
 twidget_bundle_stamp = { path = "../../../../widget-sandbox/packages/rust/crates/bundle_stamp" }
 twidget_canvas = { path = "../canvas" }
 twidget_css = { path = "../css" }

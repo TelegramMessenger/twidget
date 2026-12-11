@@ -4,7 +4,7 @@ Run the implementations on the same machine. Build both C++ controls from this c
 
 ## Build the renderer benchmarks
 
-Place the Desktop-pinned `widget-sandbox` and `nova-safe` checkouts next to this twidget checkout. These commands assume a single-configuration Release build, Ninja, a C++20 toolchain and the Rust toolchain pinned in Desktop's prepare script. Run from the twidget root. On macOS set `MACOSX_DEPLOYMENT_TARGET=12.0` in the environment first.
+Place the Desktop-pinned `widget-sandbox`, `nova-safe` and `libprisma` checkouts next to this twidget checkout. These commands assume a single-configuration Release build, Ninja, a C++20 toolchain and the Rust toolchain pinned in Desktop's prepare script. Run from the twidget root. On macOS set `MACOSX_DEPLOYMENT_TARGET=12.0` in the environment first.
 
 ```sh
 cmake -S rust/oracle/bench -B build/bench-cpp -G Ninja \
