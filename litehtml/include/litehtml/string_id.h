@@ -7,7 +7,7 @@ namespace litehtml
 {
 
 #define STRING_ID(...)                                                                                                 \
-    enum string_id                                                                                                     \
+    enum string_id : int                                                                                               \
     {                                                                                                                  \
         __VA_ARGS__                                                                                                    \
     };                                                                                                                 \

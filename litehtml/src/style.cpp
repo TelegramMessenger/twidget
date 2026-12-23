@@ -2098,7 +2098,7 @@ namespace litehtml
                 auto idx = css_values(style_text_decoration_line_strings).value_index(token.ident());
                 if(idx.has_value())
                 {
-                    val |= 1 << (idx.value() - 1);
+                    if(idx.value() > 0) val |= 1 << (idx.value() - 1);
                 }
             }
         }
@@ -2150,7 +2150,7 @@ namespace litehtml
                 auto idx = css_values(style_text_emphasis_position_strings).value_index(token.ident());
                 if(idx.has_value())
                 {
-                    val |= 1 << (idx.value() - 1);
+                    if(idx.value() > 0) val |= 1 << (idx.value() - 1);
                 }
             }
         }
