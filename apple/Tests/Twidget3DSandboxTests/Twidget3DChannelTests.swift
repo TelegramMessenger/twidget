@@ -3,82 +3,35 @@ import AppKit
 import QuartzCore
 import Twidget3D
 import Twidget3DSandbox
-import WidgetSandbox
+@testable import WidgetSandbox
 import WidgetSandboxProtocol
-import WidgetSandboxQuickJS
 
 final class Twidget3DChannelTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        registerQuickJSEngines()
-    }
-
     override func setUpWithError() throws {
         try XCTSkipUnless(HTML3DSession.isAvailable, "Metal is not available")
     }
 
-    private func wait(_ condition: () -> Bool, timeout: TimeInterval = 10) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() && Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
+    /// The channel as a script's `__tw3d('bind', token)` would reach it: no engine on the Mac hands it out any more.
+    private func bind(_ channel: Widget3DChannel, _ token: Int) -> Bool {
+        if case .number(1) = channel.call([.string("bind"), .number(Double(token))]) { return true }
+        return false
     }
 
-    private func host(_ html: String) -> (WidgetHost, SurfaceRenderer, Widget3DChannel) {
-        let renderer = SurfaceRenderer()
-        let channel = Twidget3DBackend.channel()
-        var options = WidgetHost.Options()
-        options.engine = .native
-        options.sideChannels = [{ channel }]
-        let host = try! WidgetHost(html: html, theme: "light", width: 300, options: options, rendererFactory: { _, _, _ in renderer })
-        return (host, renderer, channel)
-    }
-
-    private func logs(_ host: WidgetHost) -> String {
-        host.diagnostics.logs.map { $0.text }.joined(separator: "\n")
-    }
-
-    private func stats(_ channel: Widget3DChannel, _ token: Int) -> HTML3DStats? {
-        (channel.surface(token) as? Twidget3DSurface)?.session.stats
-    }
-
-    func testWebGLClearReachesTheSurfaceAndTheHostFunctionIsHidden() {
-        let (host, renderer, channel) = host("""
-        <canvas id="c" width="100" height="50"></canvas>
-        <script>
-        const gl = document.getElementById('c').getContext('webgl');
-        console.log('gl:' + (gl ? 'yes' : 'no') + ' host:' + typeof __tw3d + ' 2d:' + (document.getElementById('c').getContext('2d') === null));
-        gl.clearColor(0, 0.5, 1, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        </script>
-        """)
-        defer { host.destroy() }
-        wait { host.diagnostics.loaded && (stats(channel, 1)?.submitted ?? 0) > 0 }
-        XCTAssertTrue(logs(host).contains("gl:yes host:undefined 2d:true"), logs(host))
+    func testABoundSurfaceGivesTheRendererAMetalLayer() {
+        let channel = Twidget3DBackend.channel(), renderer = SurfaceRenderer()
+        defer { channel.destroy() }
+        channel.connect(renderer)
+        XCTAssertTrue(bind(channel, 1))
         XCTAssertEqual(channel.surfaceCount, 1)
-        wait { renderer.layers["1"] != nil }
+        renderer.send(#"{"type":"ops","ops":[{"name":"data-tw3d","value":"1"}]}"#)
         XCTAssertTrue(renderer.layers["1"] is CAMetalLayer)
     }
 
     func testSurfacesPerWidgetAreCappedAndForgedTokensGetNoLayer() {
-        let (host, renderer, channel) = host("""
-        <script>
-        let made = 0;
-        for (let i = 0; i < 40; i++) {
-          const c = document.createElement('canvas');
-          document.body.appendChild(c);
-          const gl = c.getContext('webgl');
-          if (gl) { gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
-          made++;
-        }
-        const fake = document.createElement('div');
-        fake.setAttribute('data-tw3d', '999');
-        document.body.appendChild(fake);
-        console.log('made:' + made);
-        </script>
-        """)
-        defer { host.destroy() }
-        wait { host.diagnostics.loaded && logs(host).contains("made:40") }
+        let channel = Twidget3DBackend.channel(), renderer = SurfaceRenderer()
+        defer { channel.destroy() }
+        channel.connect(renderer)
+        XCTAssertEqual((1 ... 40).filter { bind(channel, $0) }.count, channel.maxSurfaces)
         XCTAssertEqual(channel.surfaceCount, channel.maxSurfaces)
         XCTAssertNil(renderer.surfaceLayer?("999"))
         XCTAssertNil(renderer.surfaceLayer?("0"))
@@ -86,15 +39,12 @@ final class Twidget3DChannelTests: XCTestCase {
     }
 
     func testTeardownStopsTheSessionAndReleasesTheRenderer() {
-        let (host, renderer, channel) = host("""
-        <canvas id="c" width="100" height="50"></canvas>
-        <script>const gl = document.getElementById('c').getContext('webgl'); gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);</script>
-        """)
-        wait { (stats(channel, 1)?.submitted ?? 0) > 0 }
+        let channel = Twidget3DBackend.channel(), renderer = SurfaceRenderer()
+        channel.connect(renderer)
+        XCTAssertTrue(bind(channel, 1))
         let session = (channel.surface(1) as? Twidget3DSurface)?.session
         XCTAssertNotNil(session)
-        host.destroy()
-        wait { channel.isDestroyed && renderer.surfaceLayer == nil }
+        channel.destroy()
         XCTAssertTrue(channel.isDestroyed)
         XCTAssertEqual(session?.stopReason, "destroyed")
         XCTAssertNil(renderer.surfaceLayer)
